@@ -3,7 +3,7 @@ import { logInput, logOutput } from "@/lib/activity";
 import { getStaffForApi } from "@/lib/auth";
 import { getBusiness } from "@/lib/business-settings";
 import { formatBusinessDate } from "@/lib/business-time";
-import { siteUrl } from "@/lib/email";
+import { siteUrl } from "@/lib/site-url";
 import { jsonError } from "@/lib/http";
 import { pickupOffice } from "@/lib/niger-shipping";
 import { buildLabelPdf } from "./label-pdf";

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { bookAppointment, type BookingConfirmation } from "@/app/actions/appointments";
 import { Button, ButtonLink, Card, Field, Input, Select, Textarea } from "@/components/ui";
 import { ActionNotice, fieldError, useActionRunner } from "@/components/forms/action-runner";
@@ -11,6 +11,7 @@ import { BUSINESS, type BookableService } from "@/lib/business";
 import { formatBusinessDateISO, formatBusinessDateTime } from "@/lib/business-time";
 import { APPOINTMENT_SERVICE } from "@/lib/status-display";
 import { trackEvent } from "@/lib/analytics-client";
+import { useFunnelStart } from "@/components/analytics/useFunnelStart";
 import { useAvailableSlots } from "./useAvailableSlots";
 
 type BookingFormProps = {
@@ -30,6 +31,7 @@ export function BookingForm({ hoursText, phone, phoneE164, services, schedule }:
   const [skippedDate, setSkippedDate] = useState<string | null>(null);
   const { pending, result, run } = useActionRunner(bookAppointment);
   const { slots, error: slotsError, isLoading } = useAvailableSlots(date, service);
+  const { countStarted } = useFunnelStart("booking.started");
 
   const errorOf = (id: string) => fieldError(result, id);
   const fieldProps = (id: string) => ({
@@ -56,18 +58,46 @@ export function BookingForm({ hoursText, phone, phoneE164, services, schedule }:
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    trackEvent("booking.submitted");
-    run(new FormData(event.currentTarget));
+    countStarted();
+    const form = event.currentTarget;
+    // Count the completed step only after the server accepts the appointment, never a failed attempt.
+    run(new FormData(form), () => trackEvent("booking.submitted"));
   }
+
+  const noTimes = date !== "" && service !== "" && !isLoading && !slotsError && slots.length === 0;
+  const noSlotsCounted = useRef<string | null>(null);
+  const failedResult = useRef<typeof result>(null);
+
+  /** One no-times reason per date and service, whether it came from the slots fetch or the server. */
+  function countNoSlots(key: string) {
+    if (noSlotsCounted.current === key) return;
+    noSlotsCounted.current = key;
+    trackEvent("booking.no_slots");
+  }
+
+  // A date with no open times is a stopping reason before the form is submitted.
+  useEffect(() => {
+    if (noTimes) countNoSlots(`${date}|${service}`);
+  }, [noTimes, date, service]);
+
+  // A stable server code separates an unavailable time from ordinary invalid input. The ref keeps
+  // one event per result; a missing time has no code and is invalid details, not no open times.
+  useEffect(() => {
+    if (!result || result.ok || !result.fieldErrors || failedResult.current === result) return;
+    failedResult.current = result;
+    if (result.code === "no_slots") {
+      countNoSlots(`${date}|${service}`);
+      return;
+    }
+    if (Object.keys(result.fieldErrors).length > 0) trackEvent("booking.invalid");
+  }, [result, date, service]);
 
   if (result?.ok) {
     return <Confirmation confirmation={result.data as BookingConfirmation} phone={phone} phoneE164={phoneE164} />;
   }
 
-  const noTimes = date !== "" && service !== "" && !isLoading && !slotsError && slots.length === 0;
-
   return (
-    <form onSubmit={submit} noValidate className="space-y-5">
+    <form onSubmit={submit} onFocusCapture={countStarted} noValidate className="space-y-5">
       <ActionNotice result={result} />
 
       <Field id="service" label="Service" required error={errorOf("service")}>
@@ -93,10 +123,23 @@ export function BookingForm({ hoursText, phone, phoneE164, services, schedule }:
         <Field id="name" label="Name" required error={errorOf("name")} hint="First and last name">
           <Input {...fieldProps("name")} required autoComplete="name" maxLength={120} />
         </Field>
-        <Field id="phone" label="Phone" required error={errorOf("phone")}>
+        <Field
+          id="phone"
+          label="Phone"
+          required
+          error={errorOf("phone")}
+          hint="With area code."
+        >
           <Input {...fieldProps("phone")} required type="tel" inputMode="tel" autoComplete="tel" maxLength={30} />
         </Field>
       </div>
+
+      <label className="flex items-start gap-2 text-sm text-ink">
+        <input type="checkbox" name="smsOptIn" className="mt-0.5 size-5 shrink-0 accent-navy" />
+        <span>
+          Text me appointment confirmations and reminders at this number. Message and data rates may apply. Reply STOP to opt out.
+        </span>
+      </label>
 
       <Field id="email" label="Email" required error={errorOf("email")}>
         <Input {...fieldProps("email")} required type="email" autoComplete="email" maxLength={200} />

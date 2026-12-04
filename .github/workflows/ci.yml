@@ -29,7 +29,7 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
       POSTGRES_PRISMA_URL: postgresql://ci:ci@localhost:5432/ci
       POSTGRES_URL_NON_POOLING: postgresql://ci:ci@localhost:5432/ci
-      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+      NEXT_PUBLIC_SITE_URL: https://example.com
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk
       CLERK_SECRET_KEY: sk_test_ci_placeholder
       REQUIRE_STAFF_MFA: "false"

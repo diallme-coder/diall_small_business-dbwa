@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { InvoiceStatus } from "@prisma/client";
 import { InvoicePayAction } from "@/components/billing/InvoicePayAction";
 import { PaymentPendingRefresh } from "@/components/billing/PaymentPendingRefresh";
 import { StatusBadge } from "@/components/billing/StatusBadge";
@@ -11,9 +12,19 @@ import { formatCents } from "@/lib/money";
 export const dynamic = "force-dynamic";
 
 /** The customer-facing name of a receipt file: the payment, or the reversal a refund or void issued. */
-function receiptLabel(kind: "PAYMENT" | "REVERSAL", status: "OPEN" | "PAID" | "VOID" | "REFUNDED"): string {
+function receiptLabel(kind: "PAYMENT" | "REVERSAL", status: InvoiceStatus): string {
   if (kind === "PAYMENT") return "Download receipt (PDF)";
   return status === "VOID" ? "Void receipt (PDF)" : "Refund receipt (PDF)";
+}
+
+/** A partial dispute loss leaves the invoice flagged for staff, but the bank has already decided. */
+function disputeCustomerNote(invoice: { disputeStatus: string | null; disputeLossCents: number; currency: string }): string {
+  if (invoice.disputeStatus === "lost") {
+    return invoice.disputeLossCents > 0
+      ? `The bank decided this dispute for ${formatCents(invoice.disputeLossCents, invoice.currency)}; our office is adjusting the invoice.`
+      : "The bank decided this dispute; our office is adjusting the invoice.";
+  }
+  return "This payment is under a card dispute.";
 }
 
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<{ paid?: string | string[] }> }) {
@@ -22,12 +33,13 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   const returnedSession = (Array.isArray(paid) ? paid[0] : paid) ?? null;
 
   const invoices = await db.invoice.findMany({
-    where: { customerId: user.customerId, status: { in: ["OPEN", "PAID", "REFUNDED"] } },
+    where: { customerId: user.customerId, status: { in: ["OPEN", "PAID", "DISPUTED", "REFUNDED"] } },
     include: { receipts: { select: { id: true, kind: true }, orderBy: { issuedAt: "asc" } } },
     orderBy: { createdAt: "desc" },
   });
   const open = invoices.filter((i) => i.status === "OPEN");
   const settled = invoices.filter((i) => i.status === "PAID");
+  const disputed = invoices.filter((i) => i.status === "DISPUTED");
   const refunded = invoices.filter((i) => i.status === "REFUNDED");
 
   // Only trust the banner when the session belongs to one of this customer's invoices.
@@ -85,6 +97,8 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
                     <p className="font-semibold">{invoice.number} <StatusBadge status={invoice.status} /></p>
                     <p className="text-sm text-ink-muted">
                       Paid {invoice.paidAt ? formatBusinessDate(invoice.paidAt) : ""} - {formatCents(invoice.totalCents, invoice.currency)}
+                      {invoice.refundedCents > 0 ? ` (${formatCents(invoice.refundedCents, invoice.currency)} refunded)` : ""}
+                      {invoice.disputeLossCents > 0 ? ` (${formatCents(invoice.disputeLossCents, invoice.currency)} lost to a card dispute)` : ""}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -101,6 +115,34 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           </ul>
         )}
       </section>
+
+      {disputed.length > 0 && (
+        <section aria-labelledby="disputed-heading" className="mt-10">
+          <h2 id="disputed-heading" className="mb-3 text-xl font-semibold">Disputed invoices</h2>
+          <ul className="space-y-3">
+            {disputed.map((invoice) => (
+              <li key={invoice.id}>
+                <Card className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="font-semibold">{invoice.number} <StatusBadge status={invoice.status} /></p>
+                    <p className="text-sm text-ink-muted">
+                      {formatCents(invoice.totalCents, invoice.currency)} - {disputeCustomerNote(invoice)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {invoice.receipts.map((receipt) => (
+                      <ButtonLink key={receipt.id} href={`/api/receipts/${receipt.id}`} variant="secondary" size="sm" prefetch={false}>
+                        {receiptLabel(receipt.kind, invoice.status)}
+                      </ButtonLink>
+                    ))}
+                    <ButtonLink href={`/dashboard/invoices/${invoice.id}`} variant="ghost" size="sm">View / print</ButtonLink>
+                  </div>
+                </Card>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {refunded.length > 0 && (
         <section aria-labelledby="refunded-heading" className="mt-10">

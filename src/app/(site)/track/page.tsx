@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
 import { ShipmentProgress, ShipmentTimeline } from "@/components/shipping/ShipmentTimeline";
+import { TrackLookup, type TrackLookupOutcome } from "@/components/shipping/TrackLookup";
 import { TrackingForm } from "@/components/shipping/TrackingForm";
 import { Badge, Card, Notice } from "@/components/ui";
-import { trackingRefused } from "@/lib/analytics";
-import { recordAnalytics } from "@/lib/analytics-store";
 import { getBusiness } from "@/lib/business-settings";
 import { db } from "@/lib/db";
 import { DISCLAIMERS } from "@/lib/disclaimers";
@@ -16,10 +14,14 @@ import { SHIPMENT_STATUS } from "@/lib/status-display";
 export const metadata: Metadata = {
   title: "Track a Package",
   description: "Track a package shipped between the United States and Niger with your DN tracking number.",
+  alternates: { canonical: "/track" },
   robots: { index: true, follow: true },
 };
 
-type Lookup = { kind: "none" } | { kind: "error"; message: string } | { kind: "found"; shipment: NonNullable<Awaited<ReturnType<typeof findShipment>>> };
+type Lookup =
+  | { kind: "none"; outcome: "none" }
+  | { kind: "error"; outcome: Exclude<TrackLookupOutcome, "none" | "found">; message: string }
+  | { kind: "found"; outcome: "found"; shipment: NonNullable<Awaited<ReturnType<typeof findShipment>>> };
 
 // Only what the customer needs to follow the package: no names, phone numbers or contents.
 function findShipment(trackingNumber: string) {
@@ -36,14 +38,13 @@ function findShipment(trackingNumber: string) {
 }
 
 async function lookUp(raw: string | undefined): Promise<Lookup> {
-  if (!raw?.trim()) return { kind: "none" };
-  if (!isTrackingNumber(raw)) return { kind: "error", message: "Tracking numbers start with DN followed by 8 letters and numbers, for example DN7K4M9QX2." };
-  if (await recordHitAndCheckLimit("track", 30)) return { kind: "error", message: RATE_LIMIT_MESSAGE };
-  // Counted as a total, never with the number typed. A browser that opted out is not counted.
-  const requestHeaders = await headers();
-  if (!trackingRefused(requestHeaders.get("dnt"), requestHeaders.get("sec-gpc"))) await recordAnalytics("tracking.lookup");
+  if (!raw?.trim()) return { kind: "none", outcome: "none" };
+  if (!isTrackingNumber(raw)) return { kind: "error", outcome: "invalid", message: "Tracking numbers start with DN followed by 8 letters and numbers, for example DN7K4M9QX2." };
+  if (await recordHitAndCheckLimit("track", 30)) return { kind: "error", outcome: "rate_limited", message: RATE_LIMIT_MESSAGE };
   const shipment = await findShipment(normalizeTrackingNumber(raw));
-  return shipment ? { kind: "found", shipment } : { kind: "error", message: "We could not find a package with that number. Check the number on your receipt, or call us." };
+  return shipment
+    ? { kind: "found", shipment, outcome: "found" }
+    : { kind: "error", outcome: "not_found", message: "We could not find a package with that number. Check the number on your receipt, or call us." };
 }
 
 export default async function TrackPage({ searchParams }: { searchParams: Promise<{ number?: string | string[] }> }) {
@@ -54,6 +55,7 @@ export default async function TrackPage({ searchParams }: { searchParams: Promis
 
   return (
     <div className="mx-auto max-w-3xl space-y-8 px-4 py-10">
+      <TrackLookup outcome={result.outcome} />
       <header className="space-y-2">
         <h1 className="text-3xl font-bold tracking-tight text-ink">Track a Package</h1>
         <p className="text-ink-muted">Enter the tracking number from your receipt to see where your package is between the United States and Niger.</p>

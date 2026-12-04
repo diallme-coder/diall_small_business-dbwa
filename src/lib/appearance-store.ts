@@ -27,14 +27,16 @@ export const getAppearance = cache(async (): Promise<Appearance> => {
   }
 });
 
-/** The alt text the image library holds for a published picture; "" when there is none, so the picture reads as decorative. */
-export async function imageAltText(id: string): Promise<string> {
+/** A published picture's alt text and recorded pixel size, or blanks so the hero can fall back. */
+export type ImageDetails = { altText: string; width: number | null; height: number | null };
+
+export async function imageDetails(id: string): Promise<ImageDetails> {
   try {
-    const image = await db.libraryImage.findUnique({ where: { id }, select: { altText: true } });
-    return image?.altText ?? "";
+    const image = await db.libraryImage.findUnique({ where: { id }, select: { altText: true, width: true, height: true } });
+    return image ?? { altText: "", width: null, height: null };
   } catch (error) {
-    console.error("Appearance: could not read the header picture's alt text.", error instanceof Error ? error.message : error);
-    return "";
+    console.error("Appearance: could not read the header picture's details.", error instanceof Error ? error.message : error);
+    return { altText: "", width: null, height: null };
   }
 }
 

@@ -17,12 +17,20 @@ export default async function AppearancePage() {
     getAppearanceDraft(),
     db.libraryImage.findMany({
       where: { status: "APPROVED" },
-      select: { id: true, title: true, altText: true },
+      select: { id: true, title: true, altText: true, width: true, height: true },
       orderBy: [{ sortOrder: "asc" }, { title: "asc" }],
       take: 200,
     }),
     getBusiness(),
   ]);
+  // The chosen picture may sit past the 200 options above; add it so its preview uses its real size.
+  if (draft.headerImageId && !images.some((image) => image.id === draft.headerImageId)) {
+    const chosen = await db.libraryImage.findFirst({
+      where: { id: draft.headerImageId, status: "APPROVED" },
+      select: { id: true, title: true, altText: true, width: true, height: true },
+    });
+    if (chosen) images.push(chosen);
+  }
 
   return (
     <>

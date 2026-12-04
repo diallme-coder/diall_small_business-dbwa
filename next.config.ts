@@ -4,7 +4,7 @@ const isProduction = process.env.NODE_ENV === "production";
 // The Clerk Frontend API host (custom domain in production), e.g. https://clerk.yourdomain.com.
 // The Clerk publishable key is pk_test_/pk_live_ + base64("<frontend-api-host>$"), so the CSP can
 // allow the right host without another variable. NEXT_PUBLIC_CLERK_FAPI_URL still overrides it.
-function clerkFrontendApiFromKey(key: string | undefined): string {
+export function clerkFrontendApiFromKey(key: string | undefined): string {
   const encoded = key?.replace(/^pk_(test|live)_/, "");
   if (!encoded) return "";
   try {
@@ -14,20 +14,37 @@ function clerkFrontendApiFromKey(key: string | undefined): string {
     return "";
   }
 }
-const clerkFrontendApi =
-  process.env.NEXT_PUBLIC_CLERK_FAPI_URL ?? clerkFrontendApiFromKey(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
 
-const clerk = ["https://*.clerk.accounts.dev", clerkFrontendApi];
+/** The explicit FAPI URL wins; an empty/blank one falls back to the host encoded in the publishable key. */
+export function resolveClerkFrontendApi(
+  explicit = process.env.NEXT_PUBLIC_CLERK_FAPI_URL,
+  publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+): string {
+  return explicit?.trim() || clerkFrontendApiFromKey(publishableKey);
+}
+
+const clerkFrontendApi = resolveClerkFrontendApi();
+
+const clerkBase = "https://*.clerk.accounts.dev";
 const turnstile = "https://challenges.cloudflare.com";
 // Clerk Protect (sign-up bot protection) loads its scripts from here and probes on several ports.
 const clerkProtect = "https://*.protect.clerk.com";
 const clerkProtectProbes = "https://*.protect.clerk.com:*";
 
-function buildContentSecurityPolicy(): string {
+export type ContentSecurityPolicyOptions = {
+  isProduction?: boolean;
+  /** The Clerk Frontend API host; tests pass one to prove a custom production domain stays allowed. */
+  clerkFrontendApi?: string;
+};
+
+export function buildContentSecurityPolicy(options: ContentSecurityPolicyOptions = {}): string {
+  const production = options.isProduction ?? isProduction;
+  const frontendApi = options.clerkFrontendApi ?? clerkFrontendApi;
+  const clerk = [clerkBase, frontendApi];
   const directives: Record<string, string[]> = {
     "default-src": ["'self'"],
     // Next.js inlines bootstrap scripts; 'unsafe-eval' is only needed by the dev server.
-    "script-src": ["'self'", "'unsafe-inline'", ...(isProduction ? [] : ["'unsafe-eval'"]), ...clerk, turnstile, clerkProtect],
+    "script-src": ["'self'", "'unsafe-inline'", ...(production ? [] : ["'unsafe-eval'"]), ...clerk, turnstile, clerkProtect],
     "connect-src": ["'self'", ...clerk, clerkProtect, clerkProtectProbes, "https://vercel.com", "https://*.blob.vercel-storage.com", "https://clerk-telemetry.com"],
     "img-src": ["'self'", "data:", "blob:", "https://img.clerk.com"],
     "style-src": ["'self'", "'unsafe-inline'"],
@@ -40,7 +57,7 @@ function buildContentSecurityPolicy(): string {
     "frame-ancestors": ["'none'"],
   };
   const lines = Object.entries(directives).map(([name, sources]) => `${name} ${sources.filter(Boolean).join(" ")}`);
-  if (isProduction) lines.push("upgrade-insecure-requests");
+  if (production) lines.push("upgrade-insecure-requests");
   return lines.join("; ");
 }
 

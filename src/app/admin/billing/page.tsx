@@ -8,7 +8,7 @@ import { requireStaff } from "@/lib/auth";
 import { formatBusinessDate, businessDayRange } from "@/lib/business-time";
 import { customerDisplayName } from "@/lib/customers";
 import { db } from "@/lib/db";
-import { documentTitleFor, receiptsFor } from "@/lib/billing";
+import { receiptEmailChoices } from "@/lib/billing";
 import { formatCents } from "@/lib/money";
 import { INVOICE_STATUS } from "@/lib/status-display";
 
@@ -62,7 +62,7 @@ export default async function AdminBillingPage({ searchParams }: { searchParams:
     where: buildWhere(filters),
     include: {
       customer: { select: { firstName: true, lastName: true, email: true } },
-      receipts: { select: { kind: true } },
+      receipts: { select: { kind: true, number: true } },
     },
     orderBy: { createdAt: "desc" },
     take: PAGE_SIZE,
@@ -122,32 +122,36 @@ export default async function AdminBillingPage({ searchParams }: { searchParams:
               </tr>
             </thead>
             <tbody>
-              {invoices.map((invoice) => {
-                const { document: currentReceipt } = receiptsFor(invoice.receipts);
-                const receiptTitle = currentReceipt ? documentTitleFor(invoice.status, currentReceipt) : null;
-                return (
-                  <tr key={invoice.id} className="border-b border-line last:border-0">
-                    <td className="px-4 py-3 font-semibold">
-                      <Link href={`/admin/billing/${invoice.id}`} className="text-navy underline-offset-2 hover:underline">{invoice.number}</Link>
-                    </td>
-                    <td className="px-4 py-3">{customerDisplayName(invoice.customer)}</td>
-                    <td className="px-4 py-3">{formatBusinessDate(invoice.createdAt)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{formatCents(invoice.totalCents, invoice.currency)}</td>
-                    <td className="px-4 py-3"><StatusBadge status={invoice.status} /></td>
-                    <td className="px-4 py-3 align-top">
-                      <div className="space-y-2">
-                        <Link href={`/api/invoices/${invoice.id}`} prefetch={false} className="text-sm font-semibold text-navy underline">Invoice PDF</Link>
-                        <InvoiceEmailButtons
-                          invoiceId={invoice.id}
-                          customerEmail={invoice.customer.email}
-                          receiptTitle={receiptTitle}
-                          showMissingEmailHint={false}
-                        />
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+              {invoices.map((invoice) => (
+                <tr key={invoice.id} className="border-b border-line last:border-0">
+                  <td className="px-4 py-3 font-semibold">
+                    <Link href={`/admin/billing/${invoice.id}`} className="text-navy underline-offset-2 hover:underline">{invoice.number}</Link>
+                  </td>
+                  <td className="px-4 py-3">{customerDisplayName(invoice.customer)}</td>
+                  <td className="px-4 py-3">{formatBusinessDate(invoice.createdAt)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    {formatCents(invoice.totalCents, invoice.currency)}
+                    {invoice.refundedCents > 0 && (
+                      <span className="block text-xs text-ink-muted">{formatCents(invoice.refundedCents, invoice.currency)} refunded</span>
+                    )}
+                    {invoice.disputeLossCents > 0 && (
+                      <span className="block text-xs text-ink-muted">{formatCents(invoice.disputeLossCents, invoice.currency)} dispute loss</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3"><StatusBadge status={invoice.status} /></td>
+                  <td className="px-4 py-3 align-top">
+                    <div className="space-y-2">
+                      <Link href={`/api/invoices/${invoice.id}`} prefetch={false} className="text-sm font-semibold text-navy underline">Invoice PDF</Link>
+                      <InvoiceEmailButtons
+                        invoiceId={invoice.id}
+                        customerEmail={invoice.customer.email}
+                        receipts={receiptEmailChoices(invoice.status, invoice.receipts)}
+                        showMissingEmailHint={false}
+                      />
+                    </div>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </TableWrap>

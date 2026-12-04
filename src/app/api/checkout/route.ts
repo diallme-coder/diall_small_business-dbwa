@@ -5,8 +5,8 @@ import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { STRIPE_MIN_CENTS, formatTaxRatePercent } from "@/lib/billing";
 import { db } from "@/lib/db";
-import { env } from "@/lib/env";
 import { jsonError, jsonResponse } from "@/lib/http";
+import { siteUrl } from "@/lib/site-url";
 import { paymentsEnabled, stripe } from "@/lib/stripe";
 
 export const runtime = "nodejs";
@@ -38,7 +38,7 @@ async function startCheckout(invoice: CheckoutInvoice, customerEmail: string): P
   if (existing?.status === "complete") return jsonError(409, "A payment for this invoice is already being processed.");
   if (existing?.status === "open" && existing.url) return jsonResponse({ url: existing.url });
 
-  const siteUrl = env("site").NEXT_PUBLIC_SITE_URL.replace(/\/$/, "");
+  const baseUrl = siteUrl();
   const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = invoice.items.map((item) => ({
     quantity: item.quantity,
     price_data: { currency: invoice.currency, unit_amount: item.unitAmountCents, product_data: { name: item.description } },
@@ -62,8 +62,8 @@ async function startCheckout(invoice: CheckoutInvoice, customerEmail: string): P
       client_reference_id: invoice.id,
       metadata: { invoiceId: invoice.id },
       payment_intent_data: { metadata: { invoiceId: invoice.id } },
-      success_url: `${siteUrl}/dashboard/invoices?paid={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${siteUrl}/dashboard/invoices`,
+      success_url: `${baseUrl}/dashboard/invoices?paid={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${baseUrl}/dashboard/invoices`,
     },
     // Keyed on the session being replaced: concurrent clicks share one new session, a later replacement gets a fresh key.
     { idempotencyKey: `checkout-${invoice.id}-${invoice.stripeCheckoutSessionId ?? "first"}` },

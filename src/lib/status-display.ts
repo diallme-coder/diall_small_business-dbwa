@@ -91,6 +91,7 @@ export const MESSAGE_STATUS: Record<MessageStatus, StatusDisplay> = {
 export const INVOICE_STATUS: Record<InvoiceStatus, StatusDisplay> = {
   OPEN: { label: "Open", tone: "warning" },
   PAID: { label: "Paid", tone: "success" },
+  DISPUTED: { label: "Disputed", tone: "danger" },
   VOID: { label: "Void", tone: "neutral" },
   REFUNDED: { label: "Refunded", tone: "neutral" },
 };

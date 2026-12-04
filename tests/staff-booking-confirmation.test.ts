@@ -1,5 +1,5 @@
 // A staff booking must use the same confirmation path as the public form, and that path must defer
-// through next/server after() so the counter action is not held up by Resend.
+// through next/server after() so the counter action is not held up by Resend or Twilio.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -41,7 +41,7 @@ test("the staff booking action uses the shared confirmation helper", () => {
   assert.ok(calls(functionBody(action, "createAppointmentForCustomer"), "sendBookingConfirmation"));
 });
 
-test("the shared confirmation helper sends the email through after", () => {
+test("the shared confirmation helper defers both channels through after", () => {
   const email = join(process.cwd(), "src", "lib", "appointment-email.ts");
   const body = functionBody(email, "sendBookingConfirmation");
   const deferred = findCall(body, "after");
@@ -49,4 +49,5 @@ test("the shared confirmation helper sends the email through after", () => {
   const callback = deferred.arguments[0];
   assert.ok(callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)), "after() must receive a callback");
   assert.ok(calls(callback.body, "sendAppointmentEmail"), "the email send must be inside after()");
+  assert.ok(calls(callback.body, "sendAppointmentPhone"), "the phone send must be inside after()");
 });

@@ -88,6 +88,9 @@ export async function PrintableReceipt({ data }: { data: ReceiptData }) {
       </dl>
 
       <footer className="mt-8">
+        {data.notes.map((note) => (
+          <p key={note} className="mb-2 text-sm font-semibold">{note}</p>
+        ))}
         {paymentSentence(data) && <p className="font-semibold">{paymentSentence(data)}</p>}
         {closingLine(data) && <p className="mt-1 text-sm">{closingLine(data)}</p>}
         {data.title === "Receipt" && <p className={paymentSentence(data) ? "mt-3 font-semibold" : "font-semibold"}>Thank you for your business!</p>}

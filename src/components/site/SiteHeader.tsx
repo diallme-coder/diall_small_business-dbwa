@@ -36,7 +36,7 @@ export async function SiteHeader() {
               so the spoken name stays the single "Call …" label at every width. */}
           <a
             href={`tel:${business.phoneE164}`}
-            data-track="cta.call"
+            data-track="cta.header.call"
             className={`hidden size-11 flex-none items-center justify-center gap-2 rounded-lg px-2 font-semibold text-navy hover:bg-navy-50 lg:inline-flex xl:w-auto xl:justify-start xl:border-l xl:border-line xl:pl-4 ${focusRing}`}
           >
             <Icon name="phone" />
@@ -48,7 +48,7 @@ export async function SiteHeader() {
           <div className="hidden items-center gap-1 lg:flex">
             <AuthLinks />
           </div>
-          <ButtonLink href="/book" size="md" className="max-sm:hidden" data-track="cta.book">
+          <ButtonLink href="/book" size="md" className="max-sm:hidden" data-track="cta.header.book">
             Book now
           </ButtonLink>
           <MobileMenu>
@@ -62,7 +62,7 @@ export async function SiteHeader() {
               <NavLinks orientation="column" items={navItems} />
             </nav>
             <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4">
-              <ButtonLink href="/book" size="lg" className="flex-1" data-track="cta.book">
+              <ButtonLink href="/book" size="lg" className="flex-1" data-track="cta.menu.book">
                 Book now
               </ButtonLink>
               <Show when="signed-out">

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { ButtonLink, Button, Card, Field, Input, Notice, Select } from "@/components/ui";
 import { trackEvent } from "@/lib/analytics-client";
+import { useFunnelStart } from "@/components/analytics/useFunnelStart";
 import { DISCLAIMERS } from "@/lib/disclaimers";
 import { formatCents, parseDollarsToCents } from "@/lib/money";
 import {
@@ -59,18 +60,21 @@ function compute(form: FormData): Parsed {
 export function RefundEstimator() {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [estimate, setEstimate] = useState<RefundEstimate | null>(null);
+  const { countStarted } = useFunnelStart("refund.started");
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    countStarted();
     const result = compute(new FormData(event.currentTarget));
     if (result.ok) trackEvent("refund.calculated");
+    else trackEvent("refund.invalid");
     setErrors(result.ok ? {} : result.errors);
     setEstimate(result.ok ? result.estimate : null);
   }
 
   return (
     <div className="grid gap-8 lg:grid-cols-2">
-      <form onSubmit={submit} noValidate className="space-y-5">
+      <form onSubmit={submit} onFocusCapture={countStarted} noValidate className="space-y-5">
         <Field id="filingStatus" label="Filing status" required>
           <Select id="filingStatus" name="filingStatus" defaultValue="SINGLE">
             {Object.entries(FILING_STATUS_LABELS).map(([value, label]) => (

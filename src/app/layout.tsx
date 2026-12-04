@@ -4,6 +4,7 @@ import { getBusiness } from "@/lib/business-settings";
 import { getAppearance } from "@/lib/appearance-store";
 import { themeCss } from "@/lib/appearance";
 import { fontClassesFor } from "@/lib/fonts";
+import { siteUrl } from "@/lib/site-url";
 import "./globals.css";
 
 // Every font an admin can choose is loaded in src/lib/fonts.ts, with preload: false so none is preloaded.
@@ -14,7 +15,7 @@ import "./globals.css";
 export async function generateMetadata(): Promise<Metadata> {
   const { name } = await getBusiness();
   return {
-    metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
+    metadataBase: new URL(siteUrl()),
     title: { default: `${name} | Tax Preparation & Shipping in the Bronx`, template: `%s | ${name}` },
     description: "Tax preparation, ITIN help, bookkeeping, notary, money transfer and United States–Niger shipping in the Bronx, NY.",
     openGraph: {

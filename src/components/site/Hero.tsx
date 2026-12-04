@@ -2,8 +2,8 @@ import Image from "next/image";
 import type { CSSProperties, ReactNode } from "react";
 import { ButtonLink } from "@/components/ui";
 import { BUSINESS } from "@/lib/business";
-import { HEADER_IMAGE_ASPECT } from "@/lib/appearance";
-import { getAppearance, imageAltText } from "@/lib/appearance-store";
+import { headerImageFrame } from "@/lib/appearance";
+import { getAppearance, imageDetails } from "@/lib/appearance-store";
 import { getBusiness } from "@/lib/business-settings";
 import { anyTaxService } from "@/lib/business-profile";
 import { Container } from "./Container";
@@ -32,8 +32,10 @@ function HeroFact({ icon, children }: { icon: IconName; children: ReactNode }) {
 export async function Hero() {
   const business = await getBusiness();
   const look = await getAppearance();
-  // The library's own description of the photo; without one it is decorative and the business name is in the heading.
-  const headerAlt = look.headerImageId ? await imageAltText(look.headerImageId) : "";
+  // The library's description and recorded pixel size of the photo; either may be missing.
+  const header = look.headerImageId ? await imageDetails(look.headerImageId) : null;
+  const headerAlt = header?.altText ?? "";
+  const headerFrame = headerImageFrame(header?.width, header?.height);
   const tax = anyTaxService(business.services);
   const shipping = business.services.shipping;
   return (
@@ -69,13 +71,16 @@ export async function Hero() {
           </ul>
         </div>
 
-        <div style={riseDelay(200)} className="rise relative">
-          <div aria-hidden="true" className="absolute -inset-3 rounded-[2rem] border-2 border-dashed border-kraft/60" />
-          <div className="relative overflow-hidden rounded-3xl shadow-2xl ring-1 ring-white/15">
-            {look.headerImageId ? (
-              // The chosen header picture, described by its library alt text. The frame's shape comes from
-              // lib/appearance, so the appearance form draws the same crop beside each picture.
-              <div className="relative" style={{ aspectRatio: HEADER_IMAGE_ASPECT }}>
+        <div style={riseDelay(200)} className="rise">
+          {/* The frame takes the picture's own ratio up to the height cap, so the dashed edge hugs it. */}
+          <div className="relative mx-auto" style={look.headerImageId ? { maxWidth: headerFrame.maxWidth } : undefined}>
+            <div aria-hidden="true" className="absolute -inset-3 rounded-[2rem] border-2 border-dashed border-kraft/60" />
+            <div
+              className="relative overflow-hidden rounded-3xl shadow-2xl ring-1 ring-white/15"
+              style={look.headerImageId ? { aspectRatio: headerFrame.aspectRatio } : undefined}
+            >
+              {look.headerImageId ? (
+                // The chosen header picture, described by its library alt text and shaped by its recorded size.
                 <Image
                   src="/api/appearance/image/header"
                   alt={headerAlt}
@@ -84,10 +89,10 @@ export async function Hero() {
                   sizes={HEADER_IMAGE_SIZES}
                   className="object-cover"
                 />
-              </div>
-            ) : (
-              <CounterScene className="block h-auto w-full" />
-            )}
+              ) : (
+                <CounterScene className="block h-auto w-full" />
+              )}
+            </div>
           </div>
         </div>
       </Container>

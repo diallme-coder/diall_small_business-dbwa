@@ -10,8 +10,8 @@ const CTA_NAMES = new Set<string>(CTA_EVENTS.map((event) => event.name));
 const isCtaTap = (name: string): name is CtaEvent => CTA_NAMES.has(name);
 
 /**
- * Counts taps on the buttons marked with data-track, which keeps the header and the phone quick-action
- * bar server-rendered. One listener on the document catches them all.
+ * Counts taps on the buttons marked with data-track, which keeps those buttons server-rendered in the
+ * header, the phone quick bar and the mobile menu. One listener on the document catches them all.
  */
 export function CtaTracking() {
   useEffect(() => {

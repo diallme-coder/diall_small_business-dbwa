@@ -34,13 +34,26 @@ export const SECTION_LABELS = {
 } as const;
 export type SectionKey = keyof typeof SECTION_LABELS;
 
-/**
- * The shape of the home page's header picture, shared by the hero frame and the appearance form's samples so
- * staff see the crop visitors get. A picture of another shape is cropped: the image library stores no width or
- * height, so a frame that followed each photo would have no height until the file loaded and would jump the
- * hero. object-contain would keep the whole photo but leave bands inside the card.
- */
+/** The frame used when a header picture's pixel size is unknown; the admin picker's Default tile uses it too. */
 export const HEADER_IMAGE_ASPECT = "4 / 3";
+
+/** The tallest the home page's header picture may be. Taller pictures show narrower rather than stretching the hero. */
+export const HEADER_IMAGE_MAX_HEIGHT_REM = 30;
+
+/**
+ * The home hero's picture frame: the picture's own ratio when the library recorded its pixel size, or 4:3 when it
+ * did not. The height cap becomes a max width, so a tall picture keeps its whole shape in a narrower frame instead
+ * of being cropped to fit the column. The 4:3 fallback keeps filling the column, as it did before sizes existed.
+ */
+export function headerImageFrame(width?: number | null, height?: number | null): { aspectRatio: string; maxWidth?: string } {
+  if (typeof width !== "number" || typeof height !== "number" || width <= 0 || height <= 0) {
+    return { aspectRatio: HEADER_IMAGE_ASPECT };
+  }
+  return {
+    aspectRatio: `${width} / ${height}`,
+    maxWidth: `${HEADER_IMAGE_MAX_HEIGHT_REM * (width / height)}rem`,
+  };
+}
 
 export const HERO_HEADLINE_DEFAULT = "Tax Preparation & Shipping Center";
 export const MAX_HEADLINE = 80;

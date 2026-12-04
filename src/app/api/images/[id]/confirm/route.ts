@@ -2,9 +2,10 @@ import { logInput } from "@/lib/activity";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { deleteObject, headObject, readObjectPrefix } from "@/lib/file-storage";
+import { deleteObject, headObject, readObjectBytes } from "@/lib/file-storage";
 import { jsonError, jsonResponse } from "@/lib/http";
-import { isImageType, matchesImageSignature } from "@/lib/image-rules";
+import { imageDimensions } from "@/lib/image-dimensions";
+import { isImageType, matchesImageSignature, MAX_IMAGE_BYTES } from "@/lib/image-rules";
 import { can } from "@/lib/permissions";
 
 export const runtime = "nodejs";
@@ -24,17 +25,27 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   const object = await headObject(image.storageKey);
   if (!object) return jsonError(409, "The file has not finished uploading.");
 
-  const prefix = await readObjectPrefix(image.storageKey, 12);
-  if (!prefix) return jsonError(502, "Could not check the uploaded file. Please try again.");
+  // The bytes are read once: the same read checks the file's signature and records its pixel size.
+  const bytes = await readObjectBytes(image.storageKey, MAX_IMAGE_BYTES);
+  if (!bytes) return jsonError(502, "Could not check the uploaded file. Please try again.");
   const genuine =
-    object.sizeBytes === image.sizeBytes && object.contentType === image.contentType && isImageType(image.contentType) && matchesImageSignature(image.contentType, prefix);
+    object.sizeBytes === image.sizeBytes &&
+    bytes.length === image.sizeBytes &&
+    object.contentType === image.contentType &&
+    isImageType(image.contentType) &&
+    matchesImageSignature(image.contentType, bytes);
   if (!genuine) {
     await deleteObject(image.storageKey).catch(() => undefined);
     await db.libraryImage.delete({ where: { id } });
     return jsonError(422, "That file is not a real JPG, PNG or WebP image, so it was discarded.");
   }
 
-  const { count } = await db.libraryImage.updateMany({ where: { id, status: "UPLOADING" }, data: { status: "PENDING" } });
+  // Some headers cannot be read (an unusual variant): keep those pictures usable and let the hero fall back to 4:3.
+  const dimensions = isImageType(image.contentType) ? imageDimensions(bytes, image.contentType) : null;
+  const { count } = await db.libraryImage.updateMany({
+    where: { id, status: "UPLOADING" },
+    data: { status: "PENDING", width: dimensions?.width ?? null, height: dimensions?.height ?? null },
+  });
   if (count === 1) await logInput(user, "images", "image.uploaded", `Uploaded image "${image.title}" (waiting for review)`, { type: "image", id });
   revalidatePath("/admin/images");
   return jsonResponse({ status: "PENDING" });

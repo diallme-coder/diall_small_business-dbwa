@@ -2,7 +2,8 @@ import "server-only";
 import type { ShipmentDirection, ShipmentStatus } from "@prisma/client";
 import type { Business } from "./business-profile";
 import { formatBusinessDateTime } from "./business-time";
-import { escapeHtml, sendEmail, siteUrl, type EmailOutcome } from "./email";
+import { escapeHtml, sendEmail, type EmailOutcome } from "./email";
+import { siteUrl } from "./site-url";
 import { DIRECTION_LABEL, pickupOffice } from "./niger-shipping";
 import { SHIPMENT_STATUS } from "./status-display";
 
@@ -16,9 +17,16 @@ type ShipmentForEmail = {
 type UpdateForEmail = { status: ShipmentStatus; location: string; note: string | null; createdAt: Date };
 
 /** Tells the sender about a status change. Contains no address or phone, only what the tracking page shows. */
-export function sendShipmentUpdateEmail(to: string, shipment: ShipmentForEmail, update: UpdateForEmail, business: Business): Promise<EmailOutcome> {
+export async function sendShipmentUpdateEmail(to: string, shipment: ShipmentForEmail, update: UpdateForEmail, business: Business): Promise<EmailOutcome> {
   const status = SHIPMENT_STATUS[update.status].label;
-  const trackUrl = `${siteUrl()}/track?number=${encodeURIComponent(shipment.trackingNumber)}`;
+  let base: string;
+  try {
+    base = siteUrl();
+  } catch (error) {
+    console.error("Shipment email: could not build the tracking link", error instanceof Error ? error.message : error);
+    return { sent: false, reason: "The tracking link could not be built." };
+  }
+  const trackUrl = `${base}/track?number=${encodeURIComponent(shipment.trackingNumber)}`;
   const pickup = update.status === "READY_FOR_PICKUP" ? `Pickup address: ${pickupOffice(shipment.direction, business)}` : null;
 
   const lines = [

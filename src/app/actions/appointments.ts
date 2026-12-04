@@ -6,6 +6,7 @@ import { z } from "zod";
 import { fail, fromZodError, ok, type ActionResult } from "@/lib/action-result";
 import { concurrentAppointments, findBookableSlot, openSlots, type BookedRange, type ScheduleContext, type Slot } from "@/lib/appointments";
 import { sendBookingConfirmation } from "@/lib/appointment-email";
+import { phoneSendAvailable } from "@/lib/appointment-phone";
 import { sendReviewRequest } from "@/lib/review-email";
 import { getCurrentUser, requireStaff, requireUser } from "@/lib/auth";
 import { APPOINTMENTS, BUSINESS, type Business } from "@/lib/business";
@@ -15,6 +16,7 @@ import { dayBoundsUtc, formatBusinessDateTime, formatBusinessTime, isValidDateIS
 import { db } from "@/lib/db";
 import { emailConfigured } from "@/lib/email";
 import { isSerializationFailure, isUniqueViolation } from "@/lib/prisma-errors";
+import { bookingPhoneConsent, normalizePhone } from "@/lib/phone";
 import { isHoneypotFilled, RATE_LIMIT_MESSAGE, sensitiveSafeText } from "@/lib/public-forms";
 import { recordHitAndCheckLimit } from "@/lib/rate-limit";
 import { email } from "@/lib/validation";
@@ -38,13 +40,16 @@ const bookingSchema = z.object({
     .string()
     .trim()
     .max(30)
-    .refine((v) => /^[\d\s()+.-]+$/.test(v) && v.replace(/\D/g, "").length >= 10, "Enter a phone number with area code."),
+    .refine((v) => /^[\d\s()+.-]+$/.test(v) && v.replace(/\D/g, "").length >= 10, "Enter a phone number with area code.")
+    .refine((v) => normalizePhone(v) !== null, "Enter a phone number with area code and country code if outside the US."),
   email,
   service: serviceField,
   date: dateField,
   time: timeField,
   language: languageField,
   notes: notesField,
+  // The checkbox starts unchecked; only a checked box is affirmative consent.
+  smsOptIn: z.string().optional().transform((v) => v === "on"),
 });
 
 const staffBookingSchema = z.object({
@@ -56,6 +61,8 @@ const staffBookingSchema = z.object({
   time: timeField,
   language: languageField,
   notes: notesField,
+  // A counter booking records the customer's agreement explicitly; it never inherits an old flag.
+  smsOptIn: z.boolean().optional(),
 });
 
 const staffUpdateSchema = z.object({
@@ -180,6 +187,8 @@ type BookingOwner = {
   source: AppointmentSource;
   contactName: string | null;
   contactPhone: string | null;
+  customerPhone: string | null;
+  customerWhatsApp: boolean;
 };
 
 /**
@@ -191,11 +200,30 @@ async function resolveBookingCustomer(input: BookingInput): Promise<BookingOwner
   const signedIn = await getCurrentUser();
   if (signedIn?.customerId) {
     const own = await db.customer.findUnique({ where: { id: signedIn.customerId } });
-    return own && !own.deletedAt ? { customerId: own.id, source: "CUSTOMER", contactName: null, contactPhone: null } : null;
+    const customerPhone = own?.phone?.trim() || null;
+    // The form number is the consented destination for every visitor, signed in or not. The customer's
+    // stored number only decides whether that same line may use their WhatsApp opt-in.
+    return own && !own.deletedAt
+      ? {
+          customerId: own.id,
+          source: "CUSTOMER",
+          contactName: null,
+          contactPhone: null,
+          customerPhone,
+          customerWhatsApp: own.whatsapp,
+        }
+      : null;
   }
   const customer = await findOrCreateCustomerByEmail(input);
   if (!customer || customer.deletedAt) return null;
-  return { customerId: customer.id, source: "GUEST", contactName: input.name, contactPhone: input.phone };
+  return {
+    customerId: customer.id,
+    source: "GUEST",
+    contactName: input.name,
+    contactPhone: input.phone,
+    customerPhone: customer.phone,
+    customerWhatsApp: customer.whatsapp,
+  };
 }
 
 export async function bookAppointment(formData: FormData): Promise<ActionResult<BookingConfirmation>> {
@@ -211,7 +239,7 @@ export async function bookAppointment(formData: FormData): Promise<ActionResult<
     return fail("Please check the highlighted fields.", { service: "We are not taking bookings for this service right now. Please call us." });
   }
   const slot = findBookableSlot(input.date, input.time, new Date(), scheduleOf(business), input.service, await bookingsOn(input.date));
-  if (!slot) return fail("Please check the highlighted fields.", { time: "That time is not available. Please choose another." });
+  if (!slot) return fail("Please check the highlighted fields.", { time: "That time is not available. Please choose another." }, "no_slots");
 
   const confirmation = ok({ service: input.service, startsAtISO: slot.startsAt.toISOString() }, "Appointment requested.");
   if (isHoneypotFilled(fields)) return confirmation; // a bot sees the same success and nothing is saved
@@ -219,15 +247,35 @@ export async function bookAppointment(formData: FormData): Promise<ActionResult<
   const owner = await resolveBookingCustomer(input);
   if (!owner) return fail(OUTCOME_MESSAGES.busy);
 
+  // The checkbox consents to the number typed on the form, normalized once and stored so every later
+  // message goes to that exact line. WhatsApp follows only when that line is the customer's opted-in one.
+  // phone/whatsapp are for the notification only; Prisma's create must not receive them as columns.
+  const { customerPhone, customerWhatsApp, ...appointmentOwner } = owner;
+  const consent = bookingPhoneConsent({
+    phone: input.phone,
+    optIn: input.smsOptIn,
+    customerPhone,
+    customerWhatsApp,
+  });
+  const consentPhone = consent?.phone ?? null;
+  const whatsapp = consent?.whatsapp ?? false;
   const outcome = await createWithinCapacity({
-    ...owner,
+    ...appointmentOwner,
     service: input.service,
     startsAt: slot.startsAt,
     endsAt: slot.endsAt,
     language: input.language,
     notes: input.notes || null,
+    smsOptIn: Boolean(consentPhone),
+    smsOptInPhone: consentPhone,
   });
-  if (outcome.kind !== "created") return fail(OUTCOME_MESSAGES[outcome.kind], outcome.kind === "full" ? { time: OUTCOME_MESSAGES.full } : undefined);
+  if (outcome.kind !== "created") {
+    return fail(
+      OUTCOME_MESSAGES[outcome.kind],
+      outcome.kind === "full" ? { time: OUTCOME_MESSAGES.full } : undefined,
+      outcome.kind === "full" ? "no_slots" : undefined,
+    );
+  }
 
   const signedIn = await getCurrentUser();
   await logActivity({
@@ -240,7 +288,19 @@ export async function bookAppointment(formData: FormData): Promise<ActionResult<
   });
   revalidateAppointmentPages();
 
-  sendBookingConfirmation({ id: outcome.id, service: input.service, startsAt: slot.startsAt, email: input.email, name: input.name }, business);
+  sendBookingConfirmation(
+    {
+      id: outcome.id,
+      service: input.service,
+      startsAt: slot.startsAt,
+      email: input.email,
+      phone: consentPhone,
+      whatsapp: Boolean(consentPhone) && whatsapp,
+      name: input.name,
+      language: input.language,
+    },
+    business,
+  );
 
   return confirmation;
 }
@@ -286,6 +346,28 @@ export async function updateAppointmentStatus(input: {
   return ok(undefined, "Saved.");
 }
 
+/**
+ * Removes a number from this site's local STOP mirror. Twilio keeps blocking the number until the
+ * customer themselves texts START, so this does not restore delivery; the UI must say so.
+ */
+export async function clearPhoneOptOut(phone: string): Promise<ActionResult> {
+  const staff = await requireStaff();
+  const normalized = normalizePhone(phone);
+  if (!normalized) return fail("That phone number is not in a usable format.");
+
+  const removed = await db.phoneOptOut.deleteMany({ where: { phone: normalized } });
+  if (removed.count === 0) return fail("That number is not on the appointment-text opt-out list.");
+
+  await logInput(
+    staff,
+    "appointments",
+    "appointment.text_opt_out_cleared",
+    `Removed a number ending ${normalized.slice(-4)} from the local appointment-text opt-out list`,
+  );
+  revalidatePath("/admin/appointments");
+  return ok(undefined, "Removed from the local opt-out list. The customer must reply START before texts will deliver.");
+}
+
 /** Staff checked that a website guest is the customer on file; the appointment keeps its customer. */
 export async function confirmGuestMatch(appointmentId: string): Promise<ActionResult> {
   const staff = await requireStaff();
@@ -308,6 +390,7 @@ export async function createAppointmentForCustomer(input: {
   time: string;
   language: string;
   notes?: string;
+  smsOptIn?: boolean;
 }): Promise<ActionResult> {
   const staff = await requireStaff();
   const parsed = staffBookingSchema.safeParse(input);
@@ -320,12 +403,27 @@ export async function createAppointmentForCustomer(input: {
 
   const customer = await db.customer.findFirst({
     where: { id: data.customerId, deletedAt: null },
-    select: { id: true, firstName: true, lastName: true, email: true },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      phone: true,
+      whatsapp: true,
+    },
   });
   if (!customer) return fail("Please check the highlighted fields.", { customerId: "Customer not found." });
 
   const confirmationEmail = data.email ?? customer.email;
   if (!confirmationEmail) return fail("Please check the highlighted fields.", { email: "Add an email address so the customer gets a confirmation." });
+  const consent = bookingPhoneConsent({
+    phone: customer.phone ?? "",
+    optIn: Boolean(data.smsOptIn),
+    customerPhone: customer.phone,
+    customerWhatsApp: customer.whatsapp,
+  });
+  const consentPhone = consent?.phone ?? null;
+  const whatsapp = consent?.whatsapp ?? false;
 
   const outcome = await createWithinCapacity({
     customerId: customer.id,
@@ -336,24 +434,58 @@ export async function createAppointmentForCustomer(input: {
     status: "CONFIRMED",
     language: data.language,
     notes: data.notes || null,
+    smsOptIn: Boolean(consentPhone),
+    smsOptInPhone: consentPhone,
   });
   if (outcome.kind !== "created") return fail(OUTCOME_MESSAGES[outcome.kind]);
   await logInput(staff, "appointments", "appointment.created_by_staff", `Booked ${APPOINTMENT_SERVICE[data.service].label} for ${formatBusinessDateTime(slot.startsAt)}`, { type: "customer", id: customer.id });
 
   revalidateAppointmentPages();
-  // The same written confirmation the website sends: the time, the address and what to bring. It is a
-  // confirmed booking, so its wording does not promise a call first. No address on file means staff
-  // confirm by phone, as the reminder does.
+  // The same confirmation the website sends: email when there is an address, and SMS/WhatsApp when
+  // staff recorded the customer's agreement and the phone on file is usable. It is a confirmed
+  // booking, so its wording does not promise a call first.
   sendBookingConfirmation(
-    { id: outcome.id, service: data.service, startsAt: slot.startsAt, email: confirmationEmail, name: `${customer.firstName} ${customer.lastName}`.trim(), confirmed: true },
+    {
+      id: outcome.id,
+      service: data.service,
+      startsAt: slot.startsAt,
+      email: confirmationEmail,
+      phone: consentPhone,
+      whatsapp: Boolean(consentPhone) && whatsapp,
+      name: `${customer.firstName} ${customer.lastName}`.trim(),
+      language: data.language,
+      confirmed: true,
+    },
     business,
   );
-  // Say which way it went: a missing address or an unconfigured mail service means nothing leaves, and the
-  // counter should not tell the customer to look out for an email that cannot arrive.
-  const emailed = !confirmationEmail
-    ? "No confirmation was sent: this customer has no email on file."
-    : !emailConfigured()
-      ? "No confirmation was sent: the email service is not set up yet."
-      : `The confirmation is being sent to ${confirmationEmail}.`;
-  return ok(undefined, `Appointment created. ${emailed}`);
+  // Say which way it went: an unconfigured service means that channel sends nothing, and the counter
+  // should not tell the customer to watch for a message that cannot arrive.
+  const textServiceReady = phoneSendAvailable(customer.whatsapp);
+  const optedOut = consentPhone
+    ? await db.phoneOptOut.findUnique({ where: { phone: consentPhone }, select: { phone: true } }).catch(() => null)
+    : null;
+  const sentBy: string[] = [];
+  const emailReady = emailConfigured();
+  if (emailReady) sentBy.push(`email to ${confirmationEmail}`);
+  if (consentPhone && !optedOut && textServiceReady) sentBy.push(`text/WhatsApp message to ${consentPhone}`);
+
+  const textProblem = consentPhone
+    ? optedOut
+      ? "this number is on the local opt-out list; the customer must reply START, then remove the local block"
+      : !textServiceReady
+        ? "the text-message service is not set up yet"
+        : null
+          : data.smsOptIn
+        ? customer.phone
+          ? "this customer's phone number is not usable for texts"
+          : "this customer has no phone number on file for texts"
+        : null;
+  const notice = sentBy.length > 0
+    ? `The confirmation is being sent by ${sentBy.join(" and ")}.`
+    : textProblem
+      ? `No text confirmation was sent: ${textProblem}. No email confirmation was sent: the email service is not set up yet.`
+      : "No confirmation was sent: the email service is not set up yet.";
+  const emailNote = sentBy.length > 0 && !emailReady ? " No email confirmation was sent: the email service is not set up yet." : "";
+  const textNote = sentBy.length > 0 && textProblem ? ` No text confirmation was sent: ${textProblem}.` : "";
+  return ok(undefined, `Appointment created. ${notice}${emailNote}${textNote}`);
 }

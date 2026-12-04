@@ -40,8 +40,8 @@ Next.js 15 (App Router, `src/`), React 19, TypeScript (strict), Tailwind CSS v4,
 ## Route map
 Public: `/` home · `/services` · `/pricing` · `/book` · `/refund-estimator` · `/track` · `/quote` · `/contact` · `/faq` · `/privacy` · `/terms` · `/sign-in` · `/sign-up`
 Customer (`/dashboard`): overview · `appointments` · `documents` · `invoices` (pay, receipts) · `shipments`
-Admin (`/admin`, STAFF/ADMIN): reports · `customers` (add/edit/delete) · `appointments` · `tax-clients` (document status, return status) · `shipping` (create, track, labels) · `billing` (invoice & receipt generator, PDF/print) · `inbox` (quotes, messages, newsletter) · `analytics` (site totals, ADMIN)
-API: `POST /api/documents/upload-url` · `POST /api/documents/[id]/confirm` · `GET /api/documents/[id]/download` · `POST /api/checkout` · `POST /api/stripe/webhook` · `GET /api/receipts/[id]` (PDF) · `GET /api/labels/[id]` (PDF) · `POST /api/analytics` (one counted page or step) · `GET /api/cron/{sessions,appointments}` (CRON_SECRET)
+Admin (`/admin`, STAFF/ADMIN): reports · `customers` (add/edit/delete) · `appointments` · `tax-clients` (document status, return status) · `shipping` (create, track, labels) · `billing` (invoice & receipt generator, PDF/print) · `inbox` (quotes, messages, newsletter) · `analytics` (site totals and dated promotion windows, ADMIN)
+API: `POST /api/documents/upload-url` · `POST /api/documents/[id]/confirm` · `GET /api/documents/[id]/download` · `POST /api/checkout` · `POST /api/stripe/webhook` · `GET /api/receipts/[id]` (PDF) · `GET /api/labels/[id]` (PDF) · `POST /api/analytics` (one counted page or step; same-origin only) · `GET /api/cron/{sessions,appointments}` (CRON_SECRET)
 
 
 ## Shared modules
@@ -66,14 +66,16 @@ One home per concept. Import these; do not keep local copies.
 | `src/lib/http.ts` | `jsonResponse`, `jsonError` for route handlers (always `no-store`) | no |
 | `src/lib/pdf/text.ts` | `toWinAnsi`, `wrapText` for pdf-lib | yes |
 | `src/lib/rate-limit.ts` | `recordHitAndCheckLimit`, `clientIp` | no |
-| `src/lib/analytics.ts` | Counted pages, funnel steps and button taps, `pageviewName`, `isTrackedName`, `trackingRefused`, `summarizeCounters` | yes |
-| `src/lib/analytics-store.ts` | `recordAnalytics` (one daily counter; never throws) | no |
-| `src/lib/analytics-client.ts` | `trackPageview`, `trackEvent` (beacon to `/api/analytics`) | yes (browser) |
+| `src/lib/analytics.ts` | Counted pages, form starts, funnel steps, fixed failure reasons and button taps; `pageviewName`, `isTrackedName`, `trackingRefused`, `isSameOriginRequest`, `formatRate`, `summarizeCounters`, `hasFunnelCounts`, `promotionComparisonWindows`, `promotionComparisonRange`, `promotionComparisonQueryRange`, `summarizePromotionComparisons` | yes |
+| `src/lib/analytics-store.ts` | `recordAnalytics` (one daily counter; returns false and logs when the write fails) | no |
+| `src/lib/analytics-client.ts` | `trackPageview`, `trackEvent` (beacon to `/api/analytics`; logs a count it could not send) | yes (browser) |
 | `src/lib/file-storage.ts` | Presigned upload URL, `headObject`, `readObjectPrefix` (signature check), `openObject` (download stream), `deleteObject` | no |
+| `src/lib/image-dimensions.ts` | `imageDimensions` reads a JPG, PNG or WebP header's pixel size when an upload is confirmed | yes |
 
 ## Security notes
 - **Rate limiting:** `isRateLimited` was renamed `recordHitAndCheckLimit` (same signature). The client IP is `x-real-ip`, else the last `x-forwarded-for` entry (the one our proxy appended; earlier entries are client-controlled). Expired keys are pruned and the map is capped at 10,000 keys.
 - **Content-Security-Policy** is built in `next.config.ts`. Set `NEXT_PUBLIC_CLERK_FAPI_URL` (the Clerk Frontend API URL, e.g. `https://clerk.yourdomain.com`) so Clerk scripts, requests and frames are allowed on your own domain. New third-party scripts, frames or API hosts must be added there.
+- **Analytics counts:** `POST /api/analytics` refuses a request whose `Origin` is another origin or whose `Sec-Fetch-Site` is `cross-site`/`same-site` with 403 before reading the body, so a page elsewhere cannot inflate the totals behind the funnel rates. The browser's `Host` (or the last `X-Forwarded-Host` value behind a proxy) decides the site, because Next's `request.url` uses the configured hostname and would reject a preview or self-hosted name; `X-Forwarded-Proto: https` also refuses an `http` Origin, but an https page is accepted when Next reports the backend connection as http. A failed counter write is logged under "Analytics: could not count" and answers 503 rather than a misleading 204; a beacon cannot read that reply, so 403/503 shows in server logs and monitoring. Requests with neither header are server-style callers that can forge headers anyway; the per-address limiter (120/min) is the bound there.
 - **ADMIN_EMAILS** promotes on every sign-in but never demotes. Removing an email from the list does not change an existing admin; demote by changing the user's role in the database.
 - **Sign-in** only creates a user for a verified primary Clerk email. `requireUser()` rejects logins whose customer record is soft-deleted.
 - `/api/labels` is protected by the Clerk middleware like the other APIs.

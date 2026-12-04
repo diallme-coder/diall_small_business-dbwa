@@ -2,6 +2,7 @@
 import type { InvoiceStatus, LineKind, PaymentMethod, ReceiptKind } from "@prisma/client";
 import { formatBusinessDateTime } from "./business-time";
 import { customerDisplayName } from "./customers";
+import { formatCents } from "./money";
 import { INVOICE_STATUS, PAYMENT_METHOD } from "./status-display";
 
 /** Stripe Checkout refuses charges below $0.50. */
@@ -179,6 +180,38 @@ export function documentTitleFor(status: InvoiceStatus, receipt: ReceiptRef | nu
   return "Receipt";
 }
 
+/** One receipt staff can email: the payment, or the refund/void receipt that reverses it. */
+export type ReceiptEmailChoice = {
+  kind: ReceiptKind;
+  title: ReceiptTitle;
+  number: string;
+};
+
+/**
+ * The receipts staff can email for this invoice, in the order they happened: the original payment receipt
+ * first, then its reversal once the invoice is refunded or voided. An open invoice, or one whose receipt is
+ * missing, offers none.
+ */
+export function receiptEmailChoices<T extends ReceiptRef & { number: string }>(status: InvoiceStatus, receipts: readonly T[]): ReceiptEmailChoice[] {
+  const { payment, reversal } = receiptsFor(receipts);
+  const choices: ReceiptEmailChoice[] = [];
+  for (const receipt of [payment, reversal]) {
+    if (receipt) choices.push({ kind: receipt.kind, title: documentTitleFor(status, receipt), number: receipt.number });
+  }
+  return choices;
+}
+
+/**
+ * The receipt a staff email request names, so the server builds the same document the button offered. With
+ * no kind the current one goes, keeping older callers that only sent "receipt" working.
+ */
+export function receiptForKind<T extends ReceiptRef>(receipts: readonly T[], kind?: ReceiptKind | null): T | null {
+  const { payment, reversal, document: current } = receiptsFor(receipts);
+  if (kind === "PAYMENT") return payment;
+  if (kind === "REVERSAL") return reversal;
+  return current;
+}
+
 export type ReceiptData = {
   title: ReceiptTitle;
   /** Receipt number once paid, otherwise the invoice number. */
@@ -201,6 +234,8 @@ export type ReceiptData = {
   paymentLabel: string | null;
   /** On a reversal, the receipt it undoes. */
   originalNumber: string | null;
+  /** Partial refund or dispute-loss facts printed with the document, not just in the cover email. */
+  notes: string[];
 };
 
 /** The receipt row a document is built from: the payment, or the reversal that undoes one. */
@@ -222,6 +257,9 @@ export type InvoiceForReceipt = {
   taxRatePpm: number;
   taxCents: number;
   totalCents: number;
+  /** Stripe money already returned, and money a closed dispute took, when part of the payment is affected. */
+  refundedCents?: number;
+  disputeLossCents?: number;
   customer: { firstName: string; lastName: string };
   items: ReadonlyArray<PricedLine & { description: string }>;
 };
@@ -233,6 +271,17 @@ export type InvoiceForReceipt = {
  */
 export function buildReceiptData(invoice: InvoiceForReceipt, receipt: ReceiptForData | null, originalNumber: string | null = null): ReceiptData {
   const reversal = receipt?.kind === "REVERSAL";
+  const refundedCents = invoice.refundedCents ?? 0;
+  const disputeLossCents = invoice.disputeLossCents ?? 0;
+  const notes: string[] = [];
+  if (!reversal) {
+    if (refundedCents > 0 && refundedCents < invoice.totalCents) {
+      notes.push(`Partial refund: ${formatCents(refundedCents, invoice.currency)} of this payment has been returned. No separate refund receipt is issued for a partial refund.`);
+    }
+    if (disputeLossCents > 0 && (invoice.status === "PAID" || invoice.status === "DISPUTED")) {
+      notes.push(`Card dispute: ${formatCents(disputeLossCents, invoice.currency)} of this payment was taken by a closed dispute.`);
+    }
+  }
   const lines = invoice.items.map((item) => {
     const totalCents = lineTotalCents(item);
     return {
@@ -259,6 +308,7 @@ export function buildReceiptData(invoice: InvoiceForReceipt, receipt: ReceiptFor
     totalCents: reversal ? -invoice.totalCents : invoice.totalCents,
     paymentLabel: receipt ? paymentLabel(receipt.paymentMethod, receipt.cardSummary) : null,
     originalNumber: reversal ? originalNumber : null,
+    notes,
   };
 }
 

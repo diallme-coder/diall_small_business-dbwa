@@ -99,6 +99,14 @@ test("receipts print the stored totals, and a reversal negates the tax too", () 
   assert.equal(receipt.taxCents, 178);
   assert.equal(receipt.totalCents, 22_178);
 
+  const partial = buildReceiptData({ ...invoice, refundedCents: 2_500 }, payment);
+  assert.ok(partial.notes[0]?.includes("$25.00"));
+  assert.ok(partial.notes[0]?.includes("No separate refund receipt"));
+  assert.deepEqual(buildReceiptData(invoice, payment).notes, [], "a full payment needs no partial note");
+
+  const partialLoss = buildReceiptData({ ...invoice, status: "DISPUTED", disputeLossCents: 2_500 }, payment);
+  assert.ok(partialLoss.notes.some((note) => note.includes("Card dispute: $25.00")));
+
   const refund = buildReceiptData({ ...invoice, status: "REFUNDED" }, { ...payment, kind: "REVERSAL" }, payment.number);
   assert.equal(refund.title, "Refund receipt");
   assert.equal(refund.subtotalCents, -22_000);

@@ -155,6 +155,10 @@ function drawTotals(w: Writer, data: ReceiptData) {
 function drawFooter(w: Writer, data: ReceiptData) {
   const reversal = data.title === "Refund receipt" || data.title === "Void receipt";
   w.ensureSpace(90);
+  for (const note of data.notes) {
+    w.paragraph(note, 9, INK);
+    w.skip(2);
+  }
   const payment = paymentSentence(data);
   if (payment) w.paragraph(payment, 10, INK);
   const closing = closingLine(data);

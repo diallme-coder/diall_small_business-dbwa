@@ -1,5 +1,6 @@
 import { BUSINESS } from "./business";
 import { anyTaxService, WEEKDAY_NAMES, type Business } from "./business-profile";
+import { siteUrl } from "./site-url";
 
 // schema.org structured data for search engines and local results. Everything here comes from the
 // saved business details, so the markup never claims a rating, review, award or credential the store
@@ -8,11 +9,6 @@ import { anyTaxService, WEEKDAY_NAMES, type Business } from "./business-profile"
 export type JsonLdObject = Record<string, unknown>;
 
 const SCHEMA = "https://schema.org/";
-
-/** The public origin, without a trailing slash, as sitemap.ts and robots.ts build it. */
-function siteBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(/\/$/, "");
-}
 
 /**
  * JSON for a <script type="application/ld+json"> block. "<" is escaped as \u003c so no saved value
@@ -47,7 +43,7 @@ function serviceSummary(business: Business): string {
  * must not be published as fixed offers, and sample data must never reach a search index.
  */
 export function localBusinessJsonLd(business: Business): JsonLdObject {
-  const base = siteBaseUrl();
+  const base = siteUrl();
   const { services } = business;
 
   const openingHours = business.hours.flatMap((row) =>
@@ -105,7 +101,7 @@ export function faqPageJsonLd(items: ReadonlyArray<FaqEntry>): JsonLdObject | nu
   return {
     "@context": SCHEMA,
     "@type": "FAQPage",
-    "@id": `${siteBaseUrl()}/faq#faq`,
+    "@id": `${siteUrl()}/faq#faq`,
     mainEntity: items.map((item) => ({
       "@type": "Question",
       name: item.question,
@@ -116,7 +112,7 @@ export function faqPageJsonLd(items: ReadonlyArray<FaqEntry>): JsonLdObject | nu
 
 /** Breadcrumb trail for inner pages: home first, the current page last. */
 export function breadcrumbJsonLd(trail: ReadonlyArray<{ name: string; path: string }>): JsonLdObject {
-  const base = siteBaseUrl();
+  const base = siteUrl();
   return {
     "@context": SCHEMA,
     "@type": "BreadcrumbList",

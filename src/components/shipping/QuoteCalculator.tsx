@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { ShipmentDirection } from "@prisma/client";
 import { requestQuote } from "@/app/actions/quotes";
 import { Button, Card, Field, Input, Notice, Textarea } from "@/components/ui";
@@ -9,6 +9,7 @@ import { ActionNotice, fieldError, objectFromForm, useActionRunner } from "@/com
 import type { ShippingRates } from "@/lib/business-profile";
 import { DISCLAIMERS } from "@/lib/disclaimers";
 import { trackEvent } from "@/lib/analytics-client";
+import { useFunnelStart } from "@/components/analytics/useFunnelStart";
 import { formatCents } from "@/lib/money";
 import { DIRECTION_LABEL, DIRECTIONS, MAX_WEIGHT_LB, rateSummary, shippingPriceCents } from "@/lib/niger-shipping";
 
@@ -23,6 +24,10 @@ export function QuoteCalculator({ rates, offices }: Props) {
   const [direction, setDirection] = useState<ShipmentDirection>("US_TO_NIGER");
   const [weightLb, setWeightLb] = useState("");
   const { pending, result, run } = useActionRunner(requestQuote);
+  const { countStarted, resetStarted } = useFunnelStart("quote.started");
+  const priceShown = useRef(false);
+  const invalidWeightCounted = useRef<string | null>(null);
+  const failedResult = useRef<typeof result>(null);
 
   const weight = Number(weightLb);
   const price = weightLb ? shippingPriceCents(direction, weight, rates) : null;
@@ -30,15 +35,49 @@ export function QuoteCalculator({ rates, offices }: Props) {
   const [dropOff, pickup] = direction === "US_TO_NIGER" ? [offices.us, offices.niger] : [offices.niger, offices.us];
   const minimumApplies = price !== null && price === rate.minimumCents && Math.ceil(weight * rate.perLbCents) < rate.minimumCents;
 
+  // One price-shown step per quote session, as soon as a real price is on screen.
+  useEffect(() => {
+    if (price === null || priceShown.current) return;
+    priceShown.current = true;
+    countStarted();
+    trackEvent("quote.calculated");
+  }, [price, countStarted]);
+
+  /** One invalid-weight event per weight tried, whether the visitor leaves the field or submits it. */
+  function countInvalidWeight() {
+    if (!weightLb || price !== null || invalidWeightCounted.current === weightLb) return;
+    invalidWeightCounted.current = weightLb;
+    trackEvent("quote.invalid_weight");
+  }
+
+  // A failed request with field errors is invalid input, not a sent request. A weight-only error is
+  // the price-step reason; other field errors are invalid request details. The ref keeps one event per
+  // result when React runs effects twice in development.
+  useEffect(() => {
+    if (!result || result.ok || !result.fieldErrors || Object.keys(result.fieldErrors).length === 0) return;
+    if (failedResult.current === result) return;
+    failedResult.current = result;
+    if (result.fieldErrors.weightLb) countInvalidWeight();
+    if (Object.keys(result.fieldErrors).some((field) => field !== "weightLb")) trackEvent("quote.invalid");
+  }, [result]);
+
   function onRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    trackEvent("quote.requested");
+    countStarted();
     const form = event.currentTarget;
-    run({ ...objectFromForm(form), direction, weightLb }, () => form.reset());
+    // A sent request is a step only when the server accepts it; failed validation is not counted.
+    run({ ...objectFromForm(form), direction, weightLb }, () => {
+      trackEvent("quote.requested");
+      form.reset();
+      setWeightLb("");
+      priceShown.current = false;
+      invalidWeightCounted.current = null;
+      resetStarted();
+    });
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8" onFocusCapture={countStarted}>
       <Card className="space-y-5">
         <h2 className="text-xl font-bold text-ink">Your package</h2>
         <fieldset>
@@ -53,7 +92,14 @@ export function QuoteCalculator({ rates, offices }: Props) {
                   className={`flex cursor-pointer flex-col rounded-xl border-2 p-4 transition ${checked ? "border-navy bg-navy/5" : "border-slate-200 hover:border-slate-300"}`}
                 >
                   <span className="flex items-center gap-2">
-                    <input type="radio" name={`${id}-direction`} value={d} checked={checked} onChange={() => setDirection(d)} className="h-4 w-4 accent-navy" />
+                    <input
+                      type="radio"
+                      name={`${id}-direction`}
+                      value={d}
+                      checked={checked}
+                      onChange={() => setDirection(d)}
+                      className="h-4 w-4 accent-navy"
+                    />
                     <span className="font-bold text-ink">{DIRECTION_LABEL[d]}</span>
                   </span>
                   <span className="mt-1 pl-6 text-sm text-ink-muted">
@@ -70,10 +116,7 @@ export function QuoteCalculator({ rates, offices }: Props) {
               id={`${id}-weight`}
               value={weightLb}
               onChange={(e) => setWeightLb(e.target.value)}
-              // Counted once the visitor leaves the field with a real price on screen, not on every keystroke.
-              onBlur={() => {
-                if (price !== null) trackEvent("quote.calculated");
-              }}
+              onBlur={countInvalidWeight}
               inputMode="decimal"
               placeholder="e.g. 12"
             />

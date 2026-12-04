@@ -3,7 +3,6 @@ import { z } from "zod";
 
 // Read lazily so pages that don't need a given service still build without its keys.
 const schemas = {
-  site: z.object({ NEXT_PUBLIC_SITE_URL: z.string().url() }),
   stripe: z.object({
     STRIPE_SECRET_KEY: z.string().startsWith("sk_"),
     STRIPE_WEBHOOK_SECRET: z.string().startsWith("whsec_"),

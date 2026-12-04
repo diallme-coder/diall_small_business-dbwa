@@ -36,6 +36,7 @@ export function NewAppointmentForm({ customers, defaultDate }: { customers: Cust
         time: values.time ?? "",
         language: values.language ?? "",
         notes: values.notes ?? "",
+        smsOptIn: values.smsOptIn === "on",
       },
       () => {
         form.reset();
@@ -91,6 +92,12 @@ export function NewAppointmentForm({ customers, defaultDate }: { customers: Cust
         <Field id="new-notes" label="Notes (optional)" error={fieldError(result, "notes")}>
           <Input id="new-notes" name="notes" maxLength={500} />
         </Field>
+        <label className="flex items-start gap-2 text-sm text-ink sm:col-span-2">
+          <input type="checkbox" name="smsOptIn" className="mt-0.5 size-5 shrink-0 accent-navy" />
+          <span>
+            The customer agreed to appointment texts at the phone on file. Message and data rates may apply. Reply STOP to opt out.
+          </span>
+        </label>
         <div className="sm:col-span-2">
           <Button type="submit" disabled={pending}>{pending ? "Creating…" : "Create appointment"}</Button>
         </div>

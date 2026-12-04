@@ -8,8 +8,10 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { jsonError, jsonResponse } from "@/lib/http";
 import { formatCents } from "@/lib/money";
+import { queueAutomaticReceiptEmail } from "@/lib/billing-receipt-email";
 import { sendReviewRequest } from "@/lib/review-email";
 import { INVOICE_STATUS } from "@/lib/status-display";
+import { reconcileChargeRefund, reconcileDispute, retryPendingStripeEvents } from "@/lib/stripe-reconcile";
 import { stripe } from "@/lib/stripe";
 
 export const runtime = "nodejs";
@@ -89,10 +91,20 @@ async function recordPaidSession(event: Stripe.Event, session: Stripe.Checkout.S
       stripePaymentIntentId: paymentIntentId ?? undefined,
       cardSummary,
     });
-    if (receipt) return { kind: "settled" as const };
+    if (receipt) return { kind: "settled" as const, receipt };
     const current = await tx.invoice.findUnique({ where: { id: invoice.id }, select: { status: true } });
     return { kind: "not_open" as const, status: current?.status ?? invoice.status };
   });
+
+  // Any refund or dispute that arrived while this invoice was still open can now be matched to it.
+  await retryPendingStripeEvents({ invoiceId: invoice.id, paymentIntentId });
+
+  if (outcome.kind === "duplicate") {
+    // The payment committed on an earlier delivery, but the scheduled receipt email may not have survived
+    // that request. Re-queue it; the receipt's emailedAt marker makes this harmless when it did send.
+    const receipt = await db.receipt.findFirst({ where: { invoiceId: invoice.id, kind: "PAYMENT" }, select: { id: true } });
+    if (receipt) await queueAutomaticReceiptEmail(receipt.id);
+  }
 
   if (outcome.kind === "not_open") {
     console.error(`Stripe webhook: ${event.id} paid ${invoice.number}, which is ${outcome.status}. Refund may be needed.`);
@@ -112,6 +124,7 @@ async function recordPaidSession(event: Stripe.Event, session: Stripe.Checkout.S
 
   if (outcome.kind === "settled") {
     await logActivity({ actor: "system", kind: "input", area: "billing", action: "invoice.paid_online", summary: `Online card payment received for invoice ${invoice.number}`, target: { type: "invoice", id: invoice.id } });
+    await queueAutomaticReceiptEmail(outcome.receipt.id);
     // The service is paid for: ask for a review after this answer (once per invoice, even if Stripe retries).
     sendReviewRequest({ kind: "invoice", id: invoice.id });
   }
@@ -131,6 +144,18 @@ export async function POST(req: Request) {
 
   if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
     await recordPaidSession(event, event.data.object);
+  } else if (event.type === "charge.refunded") {
+    await reconcileChargeRefund(event, event.data.object);
+  } else if (
+    event.type === "charge.dispute.created" ||
+    event.type === "charge.dispute.updated" ||
+    event.type === "charge.dispute.closed" ||
+    event.type === "charge.dispute.funds_withdrawn" ||
+    event.type === "charge.dispute.funds_reinstated"
+  ) {
+    await reconcileDispute(event, event.data.object as Stripe.Dispute);
   }
+  // The checkout event that just settled an invoice may release a refund or dispute that arrived before it.
+  await retryPendingStripeEvents();
   return jsonResponse({ received: true });
 }

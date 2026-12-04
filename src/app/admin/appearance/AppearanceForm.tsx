@@ -16,6 +16,7 @@ import {
   DEFAULT_APPEARANCE,
   DISPLAY_FONTS,
   HEADER_IMAGE_ASPECT,
+  headerImageFrame,
   HERO_HEADLINE_DEFAULT,
   MAX_HEADLINE,
   MAX_TAGLINE,
@@ -28,7 +29,7 @@ import {
   type SectionKey,
 } from "@/lib/appearance";
 
-export type ImageOption = { id: string; title: string; altText: string };
+export type ImageOption = { id: string; title: string; altText: string; width: number | null; height: number | null };
 
 const DEFAULT_TAGLINE = "Fast Tax Filing, Shipping Between the U.S. and Niger, Professional Business Services";
 
@@ -82,6 +83,8 @@ export function AppearanceForm({
   const headline = look.heroHeadline || HERO_HEADLINE_DEFAULT;
   const tagline = look.heroTagline || DEFAULT_TAGLINE;
   const shownSections = (Object.keys(SECTION_LABELS) as SectionKey[]).filter((key) => look.sections[key]);
+  const headerImage = look.headerImageId ? images.find((image) => image.id === look.headerImageId) : undefined;
+  const headerFrame = headerImageFrame(headerImage?.width, headerImage?.height);
   const activePresetId = APPEARANCE_PRESETS.find((preset) =>
     preset.bodyFont === look.bodyFont &&
     preset.displayFont === look.displayFont &&
@@ -210,7 +213,7 @@ export function AppearanceForm({
           <ImagePicker
             name="headerImageId"
             legend="Header picture"
-            hint="Shown on the home page in place of the illustration. Landscape pictures fill the frame best."
+            hint="Shown on the home page in place of the illustration, at the picture's own shape. Very tall pictures are capped in height."
             value={look.headerImageId}
             images={images}
             pictureAspect={HEADER_IMAGE_ASPECT}
@@ -270,9 +273,12 @@ export function AppearanceForm({
                 <span aria-hidden="true" className="rounded-lg border border-white/35 px-3 py-2 text-xs font-bold text-white">Explore services</span>
               </div>
             </div>
-            <div className="overflow-hidden rounded-2xl border border-white/15 bg-navy-mid shadow-lg">
+            <div
+              className={`overflow-hidden rounded-2xl border border-white/15 bg-navy-mid shadow-lg ${look.headerImageId ? "mx-auto" : ""}`}
+              style={look.headerImageId ? { maxWidth: headerFrame.maxWidth } : undefined}
+            >
               {look.headerImageId ? (
-                <CroppedPicture id={look.headerImageId} alt="" className="rounded-none" />
+                <CroppedPicture id={look.headerImageId} alt="" width={headerImage?.width} height={headerImage?.height} className="rounded-none" />
               ) : (
                 <CounterScene className="block h-auto w-full" />
               )}
@@ -296,14 +302,14 @@ export function AppearanceForm({
   );
 }
 
-/** A picture in the home page's frame, so the samples and the preview show the crop visitors get. */
-function CroppedPicture({ id, alt, className = "" }: { id: string; alt: string; className?: string }) {
+/** A picture in the home page's frame: its own ratio up to the height cap, or the 4:3 fallback. */
+function CroppedPicture({ id, alt, width, height, className = "" }: { id: string; alt: string; width?: number | null; height?: number | null; className?: string }) {
   return (
     <img
       src={`/api/images/${id}`}
       alt={alt}
       loading="lazy"
-      style={{ aspectRatio: HEADER_IMAGE_ASPECT }}
+      style={{ aspectRatio: headerImageFrame(width, height).aspectRatio }}
       className={`w-full rounded-lg bg-mist object-cover ${className}`}
     />
   );
@@ -388,7 +394,7 @@ function ImagePicker({
   images: ImageOption[];
   onChange: (id: string | null) => void;
   error?: string;
-  /** The shape the site crops this picture to; the samples show that crop instead of the whole file. */
+  /** The header picker's 4:3 thumbnail shape; the live preview uses the picture's recorded size instead. */
   pictureAspect?: string;
 }): ReactNode {
   const option = "flex cursor-pointer flex-col gap-2 rounded-xl border p-2 focus-within:outline-3 focus-within:outline-signal";

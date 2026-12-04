@@ -27,7 +27,7 @@ export async function StickyActionBar() {
       className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_12px_rgba(15,23,42,0.12)] backdrop-blur lg:hidden print:hidden"
     >
       <div className={`grid divide-x divide-line ${columns === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
-        <a href={phoneHref} data-track="cta.call" className={`${cell} text-navy hover:bg-navy-50`}>
+        <a href={phoneHref} data-track="cta.phone.call" className={`${cell} text-navy hover:bg-navy-50`}>
           <Icon name="phone" className="size-5" />
           Call
           <span className="sr-only"> {business.phone}</span>
@@ -35,7 +35,7 @@ export async function StickyActionBar() {
         {canWhatsApp && (
           <a
             href={whatsappHref}
-            data-track="cta.whatsapp"
+            data-track="cta.phone.whatsapp"
             target="_blank"
             rel="noopener noreferrer"
             className={`${cell} text-navy hover:bg-navy-50`}
@@ -46,7 +46,7 @@ export async function StickyActionBar() {
           </a>
         )}
         {canBook && (
-          <Link href="/book" data-track="cta.book" className={`${cell} bg-signal-dark text-white hover:bg-signal-deep`}>
+          <Link href="/book" data-track="cta.phone.book" className={`${cell} bg-signal-dark text-white hover:bg-signal-deep`}>
             <Icon name="calendar" className="size-5" />
             Book
           </Link>

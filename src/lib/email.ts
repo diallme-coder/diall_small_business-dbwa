@@ -36,12 +36,4 @@ export async function sendEmail(message: { to: string; subject: string; text: st
   }
 }
 
-/** The public address of the site, for links in emails. */
-export function siteUrl(): string {
-  const configured = process.env.NEXT_PUBLIC_SITE_URL;
-  if (configured) return configured.replace(/\/$/, "");
-  const production = process.env.VERCEL_PROJECT_PRODUCTION_URL;
-  return production ? `https://${production}` : "http://localhost:3000";
-}
-
 export { escapeHtml } from "./escape-html";

@@ -145,11 +145,20 @@ model Appointment {
   // Name and phone exactly as the guest typed them (the customer record is not changed).
   contactName  String?          @db.VarChar(120)
   contactPhone String?          @db.VarChar(30)
+  // True when the visitor ticked the appointment-text box, or staff recorded the customer's agreement.
+  // SMS/WhatsApp is never sent without it.
+  smsOptIn   Boolean            @default(false)
+  // The exact E.164 number consent applies to. Reminders use this number, never the customer's current
+  // phone, so consent cannot drift to a different line after a guest match or a phone edit.
+  smsOptInPhone String?         @db.VarChar(20)
   language   String             @default("English")
   notes      String?            @db.VarChar(500)
   staffNote  String?            @db.VarChar(1000)
-  // Set when the day-before reminder went out, or when the confirmation already covered it.
+  // Set when the day-before reminder email went out, or when the confirmation already covered it.
   reminderSentAt DateTime?
+  // Set when the day-before SMS/WhatsApp reminder went out, or when the confirmation already covered it.
+  // Kept apart from reminderSentAt so a failed email does not block the text, or the other way round.
+  phoneReminderSentAt DateTime?
   // Set once the post-service review request went out, so a second status change cannot ask again.
   reviewRequestedAt DateTime?
   createdAt  DateTime           @default(now())
@@ -157,6 +166,13 @@ model Appointment {
 
   @@index([startsAt])
   @@index([customerId, startsAt])
+}
+
+// A number that replied STOP (Twilio 21610). Kept apart from a customer so a guest's number is
+// suppressed everywhere it appears, including on a later appointment.
+model PhoneOptOut {
+  phone     String   @id @db.VarChar(20)
+  createdAt DateTime @default(now())
 }
 
 // ─── Site analytics ────────────────────────────────────────────────────────
@@ -361,6 +377,9 @@ model QuoteRequest {
 enum InvoiceStatus {
   OPEN
   PAID
+  // A card dispute is open with the issuer. The invoice returns to PAID if it is won, or REFUNDED if it is lost.
+  // A lost partial dispute stays DISPUTED until staff acknowledge the adjustment.
+  DISPUTED
   VOID
   REFUNDED
 }
@@ -399,6 +418,18 @@ model Invoice {
   stripeCheckoutSessionId String?        @unique
   stripePaymentIntentId   String?        @unique
   paidAt                  DateTime?
+  // The latest card dispute on this payment. A payment can have more than one dispute, so the id is not
+  // unique; the StripeEvent row is what makes processing each event idempotent.
+  stripeDisputeId         String?
+  disputeStatus           String?        @db.VarChar(40)
+  disputeAmountCents      Int?
+  disputedAt              DateTime?
+  // Money returned by Stripe refunds, and money taken by lost disputes, in cents. A partial amount stays
+  // on a paid invoice; a full reversal records the whole total here. The current-dispute amount is kept
+  // separately so a second dispute cannot max away an earlier loss or a win cannot erase it.
+  refundedCents              Int         @default(0)
+  disputeLossCents           Int         @default(0)
+  currentDisputeLossCents    Int         @default(0)
   // Set once the post-service review request went out, so a webhook retry cannot ask again.
   reviewRequestedAt       DateTime?
   createdAt               DateTime       @default(now())
@@ -446,9 +477,19 @@ model Receipt {
   paymentMethod PaymentMethod
   cardSummary   String?       @db.VarChar(40)
   issuedAt      DateTime      @default(now())
+  // Set once a receipt email went out, so the automatic send after payment cannot repeat a manual one.
+  emailedAt     DateTime?
+  // The automatic-email outbox: queuedAt marks intent, claimedAt is the in-flight lease, and attempts caps
+  // retries. A cron can finish a send when the request that queued it ended before the after() callback ran.
+  emailQueuedAt  DateTime?
+  emailClaimedAt DateTime?
+  emailAttempts  Int       @default(0)
+  // Set once the retry limit is reached, so the activity history has one visible failure instead of silence.
+  emailFailedAt  DateTime?
 
   @@index([customerId, issuedAt])
   @@index([invoiceId])
+  @@index([emailedAt, emailQueuedAt])
 }
 
 // Stripe webhook idempotency: each event id is processed once.
@@ -456,6 +497,23 @@ model StripeEvent {
   id          String   @id
   type        String
   processedAt DateTime @default(now())
+}
+
+// A refund or dispute can arrive before the checkout event that puts its payment intent on an invoice.
+// Stripe does not retry an acknowledged event, so the payload is kept and replayed after settlement.
+model StripePendingEvent {
+  id              String    @id
+  type            String
+  payload         Json
+  invoiceId       String?
+  paymentIntentId String?
+  attempts        Int       @default(0)
+  lastAttemptAt   DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([invoiceId])
+  @@index([paymentIntentId])
+  @@index([createdAt])
 }
 
 // Monotonic counters for human-readable invoice and receipt numbers.
@@ -540,6 +598,9 @@ model LibraryImage {
   storageKey   String          @unique @db.VarChar(300)
   contentType  String          @db.VarChar(60)
   sizeBytes    Int
+  // Pixel size, read from the file header when the upload is confirmed; null for uploads made before this.
+  width        Int?
+  height       Int?
   status       ImageStatus     @default(UPLOADING)
   sortOrder    Int             @default(0)
   uploadedById String

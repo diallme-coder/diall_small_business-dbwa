@@ -43,8 +43,10 @@ Audience: a Bronx, New York tax preparation and shipping storefront. Multilingua
 
 ### Site analytics (added 2026-12-03)
 - The site counts its own page views and the steps inside the booking, shipping quote, package tracking and refund estimator funnels, as one row per day and name in `AnalyticsCounter`. No cookies, visitor identifiers, IP addresses or form values are stored, and a browser sending Do Not Track or Global Privacy Control is not counted at all. `/privacy` explains this.
-- Counted pages, funnel steps and button taps are the lists in `src/lib/analytics.ts`; a request for any other name is refused, and admin, dashboard, sign-in and API pages are never counted. Header and quick-action buttons carry `data-track`, read by `CtaTracking`.
-- Admin → Site analytics (ADMIN) shows the last 30 days: views per page, every funnel step, the last 14 days side by side, and step-to-step conversion for booking, shipping quotes, package tracking and refund estimates, so staff can see where people drop off. The rates compare the daily totals, so no extra data is collected for them.
+- Counted pages, form starts, funnel steps and button taps are the lists in `src/lib/analytics.ts`; a request for any other name is refused, and admin, dashboard, sign-in and API pages are never counted. Header, phone quick-bar and mobile-menu buttons carry `data-track`, read by `CtaTracking`; the fixed event name includes the surface, so a tap is counted once under the header, the phone quick bar or the mobile menu. Form starts come from the shared forms, so the homepage and the dedicated pages feed the same funnels.
+- The counting endpoint accepts a request only from the site itself (403 otherwise, checked before the body is read), so another site cannot inflate the totals the funnel rates divide. A counter write that fails answers 503 and logs the day and fixed event name instead of pretending it was counted, so a lost count is visible in the server log and monitoring; the browser reports a count it could not send, though a beacon cannot read the reply. Tracking still never blocks a form. A server-side caller can forge headers, so the per-address limit remains the bound there.
+- Admin → Site analytics (ADMIN) shows the last 30 days: views per page, one table for the booking, shipping quote, package tracking and refund funnels with each step once and step-to-step conversion, a short table for button taps that are not in any funnel, labelled by where they were tapped (header, phone quick bar or mobile menu), and the last 14 days side by side, so staff can see where people drop off. Fixed failure names explain stops (no open times, invalid details, tracking number not found or invalid) without recording what was typed. The rates compare the daily totals, so no extra data is collected for them.
+- Promotion windows compares every promotion with both dates: total page views, each counted page, and completed booking, shipping quote, tracking and refund journeys for the seven days before, the whole promotion, and seven days after, with daily averages. A running promotion averages only the days that have happened; a future one is marked Upcoming. Promotions missing a date (or ending before they start) are named as not compared, with a prompt to fix them in Business settings. The 30-day report does not change.
 
 ### Document upload portal
 - Upload W-2, 1099, Driver License, Passport, Tax Documents, Business Documents
@@ -56,6 +58,7 @@ Audience: a Bronx, New York tax preparation and shipping storefront. Multilingua
 ### Receipt & invoice generator
 - Receipt Number, Customer Name, Service Type, Tax Service Fee, Shipping Fee, Total Amount
 - Export: PDF, Print
+- A refund or void keeps the original payment receipt beside the reversal. Staff can download or email either one from the invoice page; emailing the original after a reversal says the money was returned.
 
 ### Contact section
 - Business Address, Phone Number, WhatsApp, Email, Google Map
@@ -83,6 +86,7 @@ View appointments · View invoices · Download receipts · Upload documents · C
 - Roles: **User** (stored as `CUSTOMER`, any signed-in person), **Staff** (the counter: customers, appointments, shipping, billing, inbox) and **Admin** (everything, plus the image library, business settings and user roles). The rules live in `src/lib/permissions.ts`; every page and action checks them on the server with `requirePermission`.
 - Admin → Users & roles changes a person's role. Nobody can change their own role, the last admin cannot be demoted, and emails in `ADMIN_EMAILS` stay admins.
 - Image library: only admins upload (JPG, PNG, WebP, up to 10 MB, checked by file signature), edit, delete, categorize, order and review images. New uploads wait for review; only approved images are visible to users. Rejecting needs a reason.
+- When an upload is confirmed, its pixel size is recorded from the file header. The home page's header picture follows the published picture's own ratio, capped in height so very tall pictures show in a narrower frame; pictures without a recorded size keep the 4:3 frame.
 - Users browse approved images in My account → Image library, search by title, description or tag, filter by category, and select images into “My selection”. Images are served only to signed-in people from the private store.
 
 ### Live chat (added 2026-11-29)

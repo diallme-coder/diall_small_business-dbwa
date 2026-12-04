@@ -1,4 +1,5 @@
 import { getBusiness } from "@/lib/business-settings";
+import { siteUrl } from "@/lib/site-url";
 
 /**
  * /.well-known/security.txt (RFC 9116): how to report a vulnerability.
@@ -6,7 +7,7 @@ import { getBusiness } from "@/lib/business-settings";
  */
 export async function GET() {
   const business = await getBusiness();
-  const base = (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(/\/$/, "");
+  const base = siteUrl();
   // RFC 9116 asks for an expiry no more than a year out; a year from today keeps the file valid automatically.
   const expires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
   const body = [
